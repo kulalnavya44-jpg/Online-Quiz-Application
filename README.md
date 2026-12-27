@@ -1,21 +1,25 @@
 # Online Quiz Application
 
-A simple, beginner-friendly **Online Quiz Application** built with **Python**, **Streamlit**, and basic **CSS**.
+A simple, beginner-friendly **Online Quiz Application** built with **Python**, **Streamlit**, and basic **CSS**, connected to the **QuizMaster AI Agent** (`ai_assistant.py`).
 
 ## Features
 
-- Clean, attractive, and responsive home page with student name input
-- 10 multiple-choice questions with 4 options each
-- Progress bar showing how many questions are answered
-- Automatic score, total marks, and percentage calculation
-- Detailed review showing correct and incorrect answers after submission
-- **Restart Quiz** button to retake the quiz anytime
+- Home page with **Student Name** and optional **USN** input
+- 10 multiple-choice questions with 4 options each and progress bar
+- Automatic score, total marks, percentage calculation, and answer review
+- **Restart Quiz** button that resets quiz answers, student details, and chat history
+- **🤖 QuizMaster AI Agent** powered by `ai_assistant.py`:
+  - Uses `quiz_agent(question, score, total)` via the **Ask Agent** button for student Q&A (`variable`, `loop`, `function`, `list`, `if`/`condition`, `practice`, `score`)
+  - Uses `analyze_performance(score, total)` for personalized learning recommendations after submission
+  - Displays practice question suggestions tailored to the student's score level
+  - Stores chat history using `st.session_state`
 
 ## Project Structure
 
 ```
 Online_Quiz_Application/
 ├── app.py
+├── ai_assistant.py
 ├── requirements.txt
 └── README.md
 ```
@@ -33,13 +37,3 @@ Online_Quiz_Application/
    ```bash
    streamlit run app.py
    ```
-
-3. **Open in your browser**
-
-   Streamlit will open the app automatically (usually at `http://localhost:8501`).
-
-## How It Works
-
-- **`st.session_state`** tracks the current page (`home`, `quiz`, or `result`), the student's name, and selected answers.
-- **`st.radio`** displays the 4 options for each question.
-- **Basic CSS** inside `app.py` styles the hero banner, cards, buttons, answer review boxes, and mobile responsiveness.
