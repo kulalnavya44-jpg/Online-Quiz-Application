@@ -2,7 +2,14 @@ import html
 import textwrap
 import streamlit as st
 
-from ai_assistant import analyze_performance, quiz_agent
+from ai_assistant import (
+    analyze_performance,
+    extract_weak_topics,
+    generate_practice_questions,
+    get_openai_model,
+    is_api_key_configured,
+    quiz_agent,
+)
 
 # -----------------------------
 # 1. Page Configuration
@@ -14,7 +21,7 @@ st.set_page_config(
 )
 
 # -----------------------------
-# 2. Basic CSS for Styling
+# 2. Frontend CSS Styling
 # -----------------------------
 st.markdown(
     textwrap.dedent(
@@ -237,6 +244,12 @@ st.markdown(
             opacity: 0.94;
             color: #ffffff !important;
         }
+        .status-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-bottom: 0.65rem;
+        }
         .agent-badge {
             display: inline-block;
             background-color: #eef2ff;
@@ -246,9 +259,35 @@ st.markdown(
             padding: 0.25rem 0.75rem;
             font-size: 0.8rem;
             font-weight: 600;
-            margin-bottom: 0.65rem;
         }
-        /* Personalized learning recommendation card */
+        .badge-ok {
+            background-color: #dcfce7;
+            color: #166534;
+            border-color: #bbf7d0;
+        }
+        .badge-warn {
+            background-color: #fef3c7;
+            color: #92400e;
+            border-color: #fde68a;
+        }
+        /* Topic performance pills */
+        .topic-pill {
+            display: inline-block;
+            padding: 0.18rem 0.6rem;
+            border-radius: 999px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            margin-left: 0.35rem;
+        }
+        .pill-strong {
+            background-color: #dcfce7;
+            color: #166534;
+        }
+        .pill-weak {
+            background-color: #fee2e2;
+            color: #991b1b;
+        }
+        /* AI recommendation & practice cards */
         .coach-card {
             background: linear-gradient(135deg, #f5f3ff 0%, #eef2ff 100%);
             border: 1px solid #c7d2fe;
@@ -257,32 +296,7 @@ st.markdown(
             padding: 1.2rem 1.4rem;
             margin-bottom: 1rem;
             box-shadow: 0 4px 12px rgba(79, 70, 229, 0.08);
-        }
-        .coach-card h4 {
-            margin: 0 0 0.35rem 0;
-            color: #312e81;
-            font-size: 1.08rem;
-        }
-        .coach-card p {
-            margin: 0;
             color: #1e293b;
-            font-size: 0.96rem;
-            line-height: 1.55;
-        }
-        /* Practice question suggestion card */
-        .practice-card {
-            background-color: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-left: 5px solid #7c3aed;
-            border-radius: 12px;
-            padding: 0.9rem 1.15rem;
-            margin-bottom: 0.65rem;
-            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
-        }
-        .practice-card p {
-            margin: 0;
-            color: #0f172a;
-            font-size: 0.95rem;
         }
         /* Clean readable chat messages */
         [data-testid="stChatMessage"] {
@@ -356,7 +370,7 @@ st.markdown(
 )
 
 # -----------------------------
-# 3. Quiz Questions (10 MCQs)
+# 3. Backend Quiz Data & Logic
 # -----------------------------
 QUESTIONS = [
     {
@@ -428,86 +442,82 @@ QUESTIONS = [
 
 TOTAL_QUESTIONS = len(QUESTIONS)
 
-# Practice question suggestions shown after submission based on score level
-PRACTICE_SUGGESTIONS = {
-    "advanced": [
-        {
-            "question": "What is the output of `len([x for x in range(5) if x % 2 == 0])`?",
-            "answer": "3 (the even numbers in 0..4 are 0, 2, and 4).",
-        },
-        {
-            "question": "Write a Python function `square(n)` that returns the square of a number.",
-            "answer": "`def square(n): return n * n`",
-        },
-        {
-            "question": "What is the difference between a Python list and a tuple?",
-            "answer": "A list is mutable (can be changed), while a tuple is immutable (cannot be changed).",
-        },
-    ],
-    "intermediate": [
-        {
-            "question": "What is the output of `print(5 + 5)`?",
-            "answer": "`10`",
-        },
-        {
-            "question": "Which loop is best when you know how many times to repeat code in Python?",
-            "answer": "A `for` loop (for example, `for i in range(5):`).",
-        },
-        {
-            "question": "How do you create a list containing 80, 90, and 75 in Python?",
-            "answer": "`marks = [80, 90, 75]`",
-        },
-    ],
-    "beginner": [
-        {
-            "question": "How do you store the number 20 inside a variable named `age`?",
-            "answer": "`age = 20`",
-        },
-        {
-            "question": "Which keyword is used to define a function in Python?",
-            "answer": "`def` (for example, `def greet():`).",
-        },
-        {
-            "question": "What is the output of `print(5 + 5)`?",
-            "answer": "`10`",
-        },
-    ],
-}
-
 WELCOME_MESSAGE = (
-    "Hi! I am **QuizMaster AI Agent** 🤖\n\n"
-    "Ask me about Python **variables**, **loops**, **functions**, **lists**, "
-    "**if conditions**, or ask for a **practice** question! "
-    "After you submit the quiz, ask about your **score** for personalized feedback."
+    "Hi! I am **QuizMaster AI Agent** 🤖 (powered by OpenAI).\n\n"
+    "Ask me any Python or quiz topic question in simple language, request code examples, "
+    "or ask for practice questions! After you submit the quiz, I can analyze your score, "
+    "spot weak topics, and give personalized learning feedback."
 )
 
-# -----------------------------
-# 4. Session State Initialization
-# -----------------------------
-if "page" not in st.session_state:
-    st.session_state.page = "home"
-if "student_name" not in st.session_state:
-    st.session_state.student_name = ""
-if "student_usn" not in st.session_state:
-    st.session_state.student_usn = ""
-if "answers" not in st.session_state:
-    st.session_state.answers = {}
-if "chat_messages" not in st.session_state:
-    st.session_state.chat_messages = [
-        {"role": "assistant", "content": WELCOME_MESSAGE}
-    ]
-if "analysis_announced" not in st.session_state:
-    st.session_state.analysis_announced = False
-if "balloons_shown" not in st.session_state:
-    st.session_state.balloons_shown = False
+
+def evaluate_quiz(questions, answers):
+    """Verify student answers and compute score, percentage, and topic breakdown."""
+    total = len(questions)
+    score = 0
+    items = []
+
+    for index, item in enumerate(questions):
+        user_answer = answers.get(index)
+        correct_answer = item["answer"]
+        is_correct = user_answer == correct_answer
+        if is_correct:
+            score += 1
+
+        items.append(
+            {
+                "number": index + 1,
+                "question": item["question"],
+                "topic": item.get("topic", "General"),
+                "user_answer": user_answer if user_answer is not None else "Not answered",
+                "correct_answer": correct_answer,
+                "is_correct": is_correct,
+            }
+        )
+
+    wrong_count = total - score
+    percentage = (score / total * 100) if total > 0 else 0.0
+    breakdown = extract_weak_topics({"items": items})
+
+    return {
+        "score": score,
+        "total": total,
+        "wrong_count": wrong_count,
+        "percentage": percentage,
+        "items": items,
+        "topic_stats": breakdown["topic_stats"],
+        "strong_topics": breakdown["strong_topics"],
+        "weak_topics": breakdown["weak_topics"],
+    }
+
+
+def initialize_session_state():
+    """Create default session state values on first load."""
+    defaults = {
+        "page": "home",
+        "student_name": "",
+        "student_usn": "",
+        "answers": {},
+        "quiz_results": None,
+        "performance_feedback": "",
+        "generated_practice": "",
+        "chat_messages": [{"role": "assistant", "content": WELCOME_MESSAGE}],
+        "analysis_announced": False,
+        "balloons_shown": False,
+    }
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
 
 
 def restart_quiz():
-    """Reset all quiz data, student details, and chat history."""
+    """Reset all quiz data, student details, AI cache, and chat history."""
     st.session_state.page = "home"
     st.session_state.student_name = ""
     st.session_state.student_usn = ""
     st.session_state.answers = {}
+    st.session_state.quiz_results = None
+    st.session_state.performance_feedback = ""
+    st.session_state.generated_practice = ""
     st.session_state.analysis_announced = False
     st.session_state.balloons_shown = False
     st.session_state.chat_messages = [
@@ -519,79 +529,109 @@ def restart_quiz():
             del st.session_state[key]
 
 
-def ask_quizmaster(user_question, score=None, total=None):
-    """Send a question to quiz_agent and save the conversation in session state."""
+def ask_quizmaster(user_question, quiz_results=None):
+    """Send a student question to OpenAI QuizMaster AI Agent and save chat history."""
     cleaned = user_question.strip()
     if not cleaned:
         return
 
+    prior_history = list(st.session_state.chat_messages)
     st.session_state.chat_messages.append({"role": "user", "content": cleaned})
-    agent_reply = quiz_agent(cleaned, score=score, total=total)
+
+    score = quiz_results["score"] if quiz_results else None
+    total = quiz_results["total"] if quiz_results else None
+
+    with st.spinner("QuizMaster AI is thinking..."):
+        agent_reply = quiz_agent(
+            cleaned,
+            score=score,
+            total=total,
+            quiz_results=quiz_results,
+            chat_history=prior_history,
+            student_name=st.session_state.student_name,
+        )
+
     st.session_state.chat_messages.append({"role": "assistant", "content": agent_reply})
 
 
-def render_quizmaster_agent(score=None, total=None):
-    """Render the QuizMaster AI Agent chat interface."""
+initialize_session_state()
+
+
+# -----------------------------
+# 4. Shared Frontend Component: QuizMaster AI Agent
+# -----------------------------
+def render_quizmaster_agent(quiz_results=None):
+    """Render the OpenAI-powered QuizMaster AI Agent chat interface."""
     st.markdown("---")
     st.markdown(
         textwrap.dedent(
             """\
             <div class="agent-header">
                 <h3>🤖 QuizMaster AI Agent</h3>
-                <p>Chat with your Python study assistant for concepts, practice questions, and score feedback.</p>
+                <p>Powered by OpenAI — ask Python questions, get code examples, practice MCQs, and score feedback.</p>
             </div>
             """
         ),
         unsafe_allow_html=True,
     )
 
-    if score is not None and total is not None:
-        badge_text = f"📊 Connected to your score: {score} / {total}"
+    api_ready = is_api_key_configured()
+    if api_ready:
+        api_badge = f'<span class="agent-badge badge-ok">🟢 OpenAI Ready ({html.escape(get_openai_model())})</span>'
     else:
-        badge_text = "💡 Ask about variables, loops, functions, lists, conditions, or practice!"
+        api_badge = '<span class="agent-badge badge-warn">⚠️ Add OPENAI_API_KEY in .streamlit/secrets.toml</span>'
 
-    st.markdown(
-        f'<div class="agent-badge">{html.escape(badge_text)}</div>',
-        unsafe_allow_html=True,
-    )
+    if quiz_results is not None:
+        score_badge = (
+            f'<span class="agent-badge">📊 Score connected: '
+            f'{quiz_results["score"]} / {quiz_results["total"]} '
+            f'({quiz_results["percentage"]:.0f}%)</span>'
+        )
+    else:
+        score_badge = '<span class="agent-badge">💡 Study mode — ask any topic question</span>'
 
-    # Quick-prompt buttons for common student questions
-    st.caption("Quick topics:")
+    st.markdown(f'<div class="status-row">{api_badge}{score_badge}</div>', unsafe_allow_html=True)
+
+    # Quick-prompt buttons for common beginner questions
+    st.caption("Quick prompts:")
     q_cols = st.columns(3)
     quick_buttons = [
-        ("📌 Variables", "Explain variable", "qm_var"),
-        ("🔁 Loops", "Explain loop", "qm_loop"),
-        ("⚙️ Functions", "Explain function", "qm_func"),
-        ("📋 Lists", "Explain list", "qm_list"),
-        ("❓ If Conditions", "Explain if condition", "qm_if"),
-        ("📝 Practice Q", "Give me a practice question", "qm_practice"),
+        ("📌 Variables", "Explain Python variables with a simple code example.", "qm_var"),
+        ("🔁 Loops", "Explain for and while loops in Python simply.", "qm_loop"),
+        ("⚙️ Functions", "Explain Python functions with a beginner example.", "qm_func"),
+        ("📋 Lists", "Explain Python lists with an example.", "qm_list"),
+        ("❓ If Conditions", "Explain if/else statements in Python with an example.", "qm_if"),
+        ("📝 Practice Q", "Give me 2 beginner Python practice questions with answers at the end.", "qm_practice"),
     ]
     for idx, (label, prompt, key) in enumerate(quick_buttons):
         with q_cols[idx % 3]:
             if st.button(label, key=key):
-                ask_quizmaster(prompt, score=score, total=total)
+                ask_quizmaster(prompt, quiz_results=quiz_results)
                 st.rerun()
 
-    if score is not None and total is not None:
-        if st.button("📊 Analyze My Score", key="qm_score"):
-            ask_quizmaster("Analyze my score", score=score, total=total)
+    if quiz_results is not None:
+        if st.button("📊 Analyze My Score & Weak Topics", key="qm_score"):
+            ask_quizmaster(
+                "Please analyze my quiz score, weak topics, and suggest what to improve next.",
+                quiz_results=quiz_results,
+            )
             st.rerun()
 
     # Chat history stored in st.session_state.chat_messages
-    chat_container = st.container(height=300)
+    chat_container = st.container(height=340)
     with chat_container:
         for message in st.session_state.chat_messages:
             avatar = "🤖" if message["role"] == "assistant" else "🧑‍🎓"
             with st.chat_message(message["role"], avatar=avatar):
                 st.markdown(message["content"])
 
-    # Chat input form for student questions
+    # Text input & Ask Agent button
     with st.form(key="quizmaster_chat_form", clear_on_submit=True):
         col_input, col_send = st.columns([3, 1])
         with col_input:
             student_question = st.text_input(
                 "Ask QuizMaster AI Agent",
-                placeholder="Ask a Python question (variables, loops, functions, lists, if, practice, or score)...",
+                placeholder="Ask any Python question, request examples, or ask about your score...",
                 label_visibility="collapsed",
             )
         with col_send:
@@ -599,7 +639,7 @@ def render_quizmaster_agent(score=None, total=None):
 
         if ask_clicked:
             if student_question.strip():
-                ask_quizmaster(student_question, score=score, total=total)
+                ask_quizmaster(student_question, quiz_results=quiz_results)
                 st.rerun()
             else:
                 st.warning("Please enter a Python question before clicking Ask Agent.")
@@ -621,8 +661,8 @@ if st.session_state.page == "home":
             <div class="hero-card">
                 <h1 class="hero-title">🎓 Online Quiz Application</h1>
                 <p class="hero-subtitle">
-                    Test your knowledge with 10 fun multiple-choice questions, get instant results,
-                    and chat with the QuizMaster AI Agent!
+                    Test your knowledge with 10 multiple-choice questions, get instant results,
+                    and learn with the OpenAI-powered QuizMaster AI Agent!
                 </p>
             </div>
             """
@@ -658,10 +698,10 @@ if st.session_state.page == "home":
             <div class="card">
                 <p class="card-title">📋 Instructions</p>
                 <p class="card-text">
-                    1. Enter your name (and USN if applicable) below to get started.<br>
+                    1. Enter your Student Name and USN below to get started.<br>
                     2. Answer all 10 multiple-choice questions (1 mark each).<br>
                     3. Click <b>Submit Quiz</b> to view your score, percentage, answer review,
-                       and personalized recommendations from <b>QuizMaster AI Agent</b>.
+                       weak topics, and AI-powered learning feedback.
                 </p>
             </div>
             """
@@ -691,7 +731,6 @@ if st.session_state.page == "home":
             st.session_state.page = "quiz"
             st.rerun()
 
-    # QuizMaster AI Agent section available before starting the quiz
     render_quizmaster_agent()
 
 
@@ -717,7 +756,6 @@ elif st.session_state.page == "quiz":
         unsafe_allow_html=True,
     )
 
-    # Display all 10 questions
     answered_count = 0
     for index, item in enumerate(QUESTIONS):
         st.markdown(
@@ -743,12 +781,10 @@ elif st.session_state.page == "quiz":
         if selected is not None:
             answered_count += 1
 
-    # Show progress bar
     st.markdown("---")
     st.write(f"**Progress:** {answered_count} of {TOTAL_QUESTIONS} questions answered")
     st.progress(answered_count / TOTAL_QUESTIONS)
 
-    # Action buttons
     col1, col2 = st.columns(2)
     with col1:
         if st.button("✅ Submit Quiz"):
@@ -763,6 +799,14 @@ elif st.session_state.page == "quiz":
                     f"Missing question(s): {', '.join(unanswered)}."
                 )
             else:
+                # Calculate results once on submission and cache them
+                st.session_state.quiz_results = evaluate_quiz(
+                    QUESTIONS, st.session_state.answers
+                )
+                st.session_state.performance_feedback = ""
+                st.session_state.generated_practice = ""
+                st.session_state.analysis_announced = False
+                st.session_state.balloons_shown = False
                 st.session_state.page = "result"
                 st.rerun()
     with col2:
@@ -770,7 +814,6 @@ elif st.session_state.page == "quiz":
             restart_quiz()
             st.rerun()
 
-    # QuizMaster AI Agent section available during the quiz
     render_quizmaster_agent()
 
 
@@ -778,41 +821,46 @@ elif st.session_state.page == "quiz":
 # 7. Results Page
 # -----------------------------
 elif st.session_state.page == "result":
-    # Calculate score automatically
-    score = 0
-    for index, item in enumerate(QUESTIONS):
-        if st.session_state.answers.get(index) == item["answer"]:
-            score += 1
+    # Ensure results exist even if reloaded unexpectedly
+    if st.session_state.quiz_results is None:
+        st.session_state.quiz_results = evaluate_quiz(
+            QUESTIONS, st.session_state.answers
+        )
 
-    wrong_count = TOTAL_QUESTIONS - score
-    percentage = (score / TOTAL_QUESTIONS) * 100
+    results = st.session_state.quiz_results
+    score = results["score"]
+    total = results["total"]
+    wrong_count = results["wrong_count"]
+    percentage = results["percentage"]
 
-    # Connect quiz score and total marks to analyze_performance
-    performance_analysis = analyze_performance(score, TOTAL_QUESTIONS)
+    # Request personalized OpenAI performance analysis once per quiz attempt
+    if not st.session_state.performance_feedback:
+        with st.spinner("Analyzing your quiz performance with QuizMaster AI..."):
+            st.session_state.performance_feedback = analyze_performance(
+                score,
+                total,
+                quiz_results=results,
+                student_name=st.session_state.student_name,
+            )
 
-    # Add personalized analysis message to chat history once on submission
     if not st.session_state.analysis_announced:
         st.session_state.chat_messages.append(
             {
                 "role": "assistant",
-                "content": (
-                    f"**Score Analysis ({score}/{TOTAL_QUESTIONS} — {percentage:.0f}%):** "
-                    f"{performance_analysis}"
-                ),
+                "content": st.session_state.performance_feedback,
             }
         )
         st.session_state.analysis_announced = True
 
-    # Choose a friendly message based on performance
     if percentage >= 80:
-        feedback = "🌟 Excellent work! You really know your stuff!"
+        feedback_line = "🌟 Excellent work! You really know your stuff!"
         if not st.session_state.balloons_shown:
             st.balloons()
             st.session_state.balloons_shown = True
     elif percentage >= 50:
-        feedback = "👍 Good job! Keep learning to get an even higher score!"
+        feedback_line = "👍 Good job! Keep learning to get an even higher score!"
     else:
-        feedback = "💪 Nice try! Review the answers below and try again!"
+        feedback_line = "💪 Nice try! Review the answers below and try again!"
 
     safe_name = html.escape(st.session_state.student_name)
     usn_line = ""
@@ -824,7 +872,7 @@ elif st.session_state.page == "result":
             f"""\
             <div class="result-hero">
                 <h1>🎉 Quiz Completed!</h1>
-                <p>Great effort, <b>{safe_name}</b> — {feedback}</p>
+                <p>Great effort, <b>{safe_name}</b> — {feedback_line}</p>
                 {usn_line}
             </div>
             """
@@ -832,13 +880,12 @@ elif st.session_state.page == "result":
         unsafe_allow_html=True,
     )
 
-    # Display marks and percentage summary cards
     st.markdown(
         textwrap.dedent(
             f"""\
             <div class="info-grid">
                 <div class="info-box">
-                    <div class="info-number">{score} / {TOTAL_QUESTIONS}</div>
+                    <div class="info-number">{score} / {total}</div>
                     <div class="info-label">Total Marks</div>
                 </div>
                 <div class="info-box">
@@ -855,22 +902,20 @@ elif st.session_state.page == "result":
         unsafe_allow_html=True,
     )
 
-    st.progress(score / TOTAL_QUESTIONS)
+    st.progress(score / total if total > 0 else 0.0)
 
     # Detailed answer review
     st.subheader("📝 Answer Review")
-    for index, item in enumerate(QUESTIONS):
-        user_answer = st.session_state.answers.get(index, "Not answered")
-        correct_answer = item["answer"]
-        is_correct = user_answer == correct_answer
-
+    for item in results["items"]:
+        is_correct = item["is_correct"]
         card_class = "review-correct" if is_correct else "review-wrong"
         status_class = "status-correct" if is_correct else "status-wrong"
         status_text = "✅ Correct" if is_correct else "❌ Incorrect"
 
         safe_question = html.escape(item["question"])
-        safe_user_answer = html.escape(str(user_answer))
-        safe_correct_answer = html.escape(correct_answer)
+        safe_user_answer = html.escape(str(item["user_answer"]))
+        safe_correct_answer = html.escape(str(item["correct_answer"]))
+        safe_topic = html.escape(item["topic"])
 
         if is_correct:
             details_html = (
@@ -887,7 +932,7 @@ elif st.session_state.page == "result":
                 f"""\
                 <div class="review-card {card_class}">
                     <div class="review-status {status_class}">
-                        Question {index + 1} • {status_text}
+                        Question {item["number"]} • {safe_topic} • {status_text}
                     </div>
                     <p class="review-question">{safe_question}</p>
                     {details_html}
@@ -897,62 +942,41 @@ elif st.session_state.page == "result":
             unsafe_allow_html=True,
         )
 
-    # Personalized learning recommendations from analyze_performance
+    # Topic-wise performance breakdown (calculated deterministically in Python)
     st.markdown("---")
-    st.subheader("🎯 Personalized Learning Recommendations")
-    st.markdown(
-        textwrap.dedent(
-            f"""\
-            <div class="coach-card">
-                <h4>Performance Analysis ({score} / {TOTAL_QUESTIONS} — {percentage:.0f}%)</h4>
-                <p>{html.escape(performance_analysis)}</p>
-            </div>
-            """
-        ),
-        unsafe_allow_html=True,
-    )
-
-    # Highlight weak topics based on missed questions
-    missed_topics = []
-    for index, item in enumerate(QUESTIONS):
-        if st.session_state.answers.get(index) != item["answer"]:
-            topic = item["topic"]
-            if topic not in missed_topics:
-                missed_topics.append(topic)
-
-    if missed_topics:
-        st.write("**Topics to revise:** " + ", ".join(f"**{t}**" for t in missed_topics))
-    else:
-        st.success("Awesome! You got every topic right.")
-
-    # Practice question suggestions tailored to performance level
-    if percentage >= 80:
-        level_key = "advanced"
-        level_label = "Advanced Practice Suggestions"
-    elif percentage >= 50:
-        level_key = "intermediate"
-        level_label = "Recommended Practice Questions"
-    else:
-        level_key = "beginner"
-        level_label = "Starter Practice Questions"
-
-    st.subheader(f"📝 {level_label}")
-    for p_idx, suggestion in enumerate(PRACTICE_SUGGESTIONS[level_key], start=1):
+    st.subheader("📊 Topic-Wise Performance")
+    for stat in results["topic_stats"]:
+        badge_class = "pill-strong" if stat["percentage"] == 100 else "pill-weak"
+        badge_text = "Strong ✅" if stat["percentage"] == 100 else "Needs Review 🎯"
         st.markdown(
-            textwrap.dedent(
-                f"""\
-                <div class="practice-card">
-                    <p><b>Practice {p_idx}:</b> {html.escape(suggestion["question"]).replace("`", "")}</p>
-                </div>
-                """
-            ),
+            f"**{html.escape(stat['topic'])}** — {stat['correct']}/{stat['total']} ({stat['percentage']:.0f}%) "
+            f'<span class="topic-pill {badge_class}">{badge_text}</span>',
             unsafe_allow_html=True,
         )
-        with st.expander(f"Show answer for Practice {p_idx}"):
-            st.write(suggestion["answer"])
+        st.progress(stat["percentage"] / 100)
 
-    # QuizMaster AI Agent chat interface connected with score & total marks
-    render_quizmaster_agent(score=score, total=TOTAL_QUESTIONS)
+    # Personalized learning recommendations powered by OpenAI
+    st.subheader("🎯 Personalized AI Performance Analysis")
+    with st.container(border=True):
+        st.markdown(st.session_state.performance_feedback)
+
+    # On-demand AI practice questions tailored to weak topics
+    st.subheader("📝 AI Practice Questions")
+    if st.button("✨ Generate AI Practice Questions", key="gen_practice_btn"):
+        with st.spinner("Generating tailored practice questions..."):
+            st.session_state.generated_practice = generate_practice_questions(
+                weak_topics=results["weak_topics"],
+                score=score,
+                total=total,
+            )
+        st.rerun()
+
+    if st.session_state.generated_practice:
+        with st.container(border=True):
+            st.markdown(st.session_state.generated_practice)
+
+    # QuizMaster AI Agent chat interface with full quiz context
+    render_quizmaster_agent(quiz_results=results)
 
     # Restart button
     st.markdown("<br>", unsafe_allow_html=True)
